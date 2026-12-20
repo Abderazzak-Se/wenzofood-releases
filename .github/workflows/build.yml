@@ -77,7 +77,7 @@ jobs:
         run: |
           if [ -z "$SHA" ]; then echo "go=false" >> "$GITHUB_OUTPUT"; exit 0; fi
           LABELS=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=20" --jq '[.[].assets[].label // ""] | join(" ")')
-          if [ "$FORCE" = "yes" ]; then GO=true
+          if [ "$FORCE" = "yes" ] || { [ "$GITHUB_EVENT_NAME" = "push" ] && ! echo "$LABELS" | grep -q "src:$SHA"; }; then GO=true
           elif echo "$LABELS" | grep -q "src:$SHA"; then echo "This code is already published."; GO=false
           elif [ "$HIT" = "true" ]; then echo "This code was already tried (and failed). Run by hand with force=yes to try again."; GO=false
           else GO=true; fi
@@ -193,7 +193,9 @@ jobs:
           if ! flutter build apk --release --build-name=1.0.$N --build-number=$N \
             --dart-define=MAPBOX_TOKEN="$MAPBOX_TOKEN" --dart-define=SUPABASE_URL="$SUPABASE_URL" --dart-define=SUPABASE_KEY="$SUPABASE_KEY" \
             > "$RUNNER_TEMP/build.log" 2>&1; then
-            grep -E 'Error:|FAILURE|What went wrong' "$RUNNER_TEMP/build.log" | head -20 | sed 's/^/::error::/'
+            # Gradle's reason (the lines after "What went wrong") and compiler error lines only
+            { grep -A4 'What went wrong' "$RUNNER_TEMP/build.log"; grep -E '^e: |Error: |error:' "$RUNNER_TEMP/build.log"; } \
+              | grep -v -E '^\s*$|^--$' | head -25 | sed 's/^/::error::/'
             echo "::error title=Build failed::the APK could not be built"; exit 1
           fi
           grep -E 'Built ' "$RUNNER_TEMP/build.log" || true
