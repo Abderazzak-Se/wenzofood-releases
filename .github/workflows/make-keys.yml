@@ -50,35 +50,43 @@ jobs:
       - name: Make the keys, back them up, put them in the secrets
         if: steps.need.outputs.go == 'true'
         run: |
-          set -e
+          set -eo pipefail
+          fail() { echo "::error title=$1::$2"; exit 1; }
           make_one() {
             APP=$1; NAME=$2; SRC=$3; REL=$4
-            if gh secret list --repo "Abderazzak-Se/$REL" | grep -q '^KEYSTORE_BASE64'; then echo "$NAME already has its key."; return 0; fi
-            # never make a second key over a backup that already exists
-            if gh api "repos/Abderazzak-Se/$SRC/contents/keys/$APP-upload.jks" > /dev/null 2>&1; then
-              echo "::error title=Backup already there::keys/$APP-upload.jks already exists in $SRC but the secrets are missing. Not making a new key; ask Claude."; exit 1
+            KS="$RUNNER_TEMP/$APP-upload.jks"; TXT="$RUNNER_TEMP/$APP-key.txt"
+            LIST=$(gh secret list --repo "Abderazzak-Se/$REL" 2>&1) || fail "Token" "Cannot read the secrets of $REL: the token needs Secrets = Read and write on $REL"
+            if echo "$LIST" | grep -q '^KEYSTORE_BASE64'; then echo "$NAME already has its key."; return 0; fi
+            if gh api "repos/Abderazzak-Se/$SRC/contents/keys/$APP-upload.jks" -q .content > "$KS.b64" 2>/dev/null; then
+              # a backup is already there (an earlier run stopped halfway): use it, never make a second key
+              base64 -d -i "$KS.b64" > "$KS"
+              gh api "repos/Abderazzak-Se/$SRC/contents/keys/$APP-key.txt" -q .content | base64 -d -i > "$TXT" || fail "Backup" "keys/$APP-key.txt missing in $SRC"
+              PASS=$(sed -n 's/^password: //p' "$TXT")
+              echo "::add-mask::$PASS"
+              keytool -list -keystore "$KS" -storepass "$PASS" -alias "$APP" > /dev/null 2>&1 || fail "Backup" "The backup in $SRC/keys does not open"
+              echo "Using the backup already in $SRC/keys"
+            else
+              PASS=$(openssl rand -base64 48 | tr -dc 'A-Za-z0-9' | cut -c1-32)
+              echo "::add-mask::$PASS"
+              keytool -genkeypair -keystore "$KS" -storetype PKCS12 -keyalg RSA -keysize 2048 -validity 10000 \
+                -alias "$APP" -storepass "$PASS" -keypass "$PASS" -dname "CN=$NAME, O=Wenzo, C=DZ" > /dev/null 2>&1
+              keytool -list -keystore "$KS" -storepass "$PASS" -alias "$APP" > /dev/null
+              # 1) backup in the private repo FIRST (if this fails, no key is used)
+              printf 'Signing key of %s (made %s)\nfile: keys/%s-upload.jks\nalias: %s\npassword: %s\nKeep a copy of this file and this password in a safe place of your own.\n' \
+                "$NAME" "$(date -u +%F)" "$APP" "$APP" "$PASS" > "$TXT"
+              gh api -X PUT "repos/Abderazzak-Se/$SRC/contents/keys/$APP-upload.jks" -f message="Backup of the new signing key" \
+                -f content="$(base64 -w0 "$KS")" > /dev/null || fail "Token" "Cannot write the backup in $SRC: the token needs Contents = Read and write on $SRC"
+              gh api -X PUT "repos/Abderazzak-Se/$SRC/contents/keys/$APP-key.txt" -f message="Backup of the new signing key password" \
+                -f content="$(base64 -w0 "$TXT")" > /dev/null || fail "Token" "Cannot write the backup in $SRC"
             fi
-            PASS=$(openssl rand -base64 48 | tr -dc 'A-Za-z0-9' | cut -c1-32)
-            echo "::add-mask::$PASS"
-            KS="$RUNNER_TEMP/$APP-upload.jks"
-            keytool -genkeypair -keystore "$KS" -storetype PKCS12 -keyalg RSA -keysize 2048 -validity 10000 \
-              -alias "$APP" -storepass "$PASS" -keypass "$PASS" -dname "CN=$NAME, O=Wenzo, C=DZ" > /dev/null 2>&1
-            keytool -list -keystore "$KS" -storepass "$PASS" -alias "$APP" > /dev/null
-            # 1) backup in the private repo FIRST (if this fails, no key is used)
-            printf 'Signing key of %s (made %s)\nfile: keys/%s-upload.jks\nalias: %s\npassword: %s\nKeep a copy of this file and this password in a safe place of your own.\n' \
-              "$NAME" "$(date -u +%F)" "$APP" "$APP" "$PASS" > "$RUNNER_TEMP/$APP-key.txt"
-            gh api -X PUT "repos/Abderazzak-Se/$SRC/contents/keys/$APP-upload.jks" -f message="Backup of the new signing key" \
-              -f content="$(base64 -w0 "$KS")" > /dev/null
-            gh api -X PUT "repos/Abderazzak-Se/$SRC/contents/keys/$APP-key.txt" -f message="Backup of the new signing key password" \
-              -f content="$(base64 -w0 "$RUNNER_TEMP/$APP-key.txt")" > /dev/null
             # 2) secrets of the releases repo
-            base64 -w0 "$KS" | gh secret set KEYSTORE_BASE64 --repo "Abderazzak-Se/$REL"
-            printf '%s' "$PASS" | gh secret set KEYSTORE_PASSWORD --repo "Abderazzak-Se/$REL"
-            printf '%s' "$APP" | gh secret set KEY_ALIAS --repo "Abderazzak-Se/$REL"
-            rm -f "$KS" "$RUNNER_TEMP/$APP-key.txt"
+            base64 -w0 "$KS" | gh secret set KEYSTORE_BASE64 --repo "Abderazzak-Se/$REL" || fail "Token" "Cannot set secrets in $REL: the token needs Secrets = Read and write on $REL"
+            printf '%s' "$PASS" | gh secret set KEYSTORE_PASSWORD --repo "Abderazzak-Se/$REL" || fail "Token" "Cannot set secrets in $REL"
+            printf '%s' "$APP" | gh secret set KEY_ALIAS --repo "Abderazzak-Se/$REL" || fail "Token" "Cannot set secrets in $REL"
+            rm -f "$KS" "$KS.b64" "$TXT"
             echo "::notice::Key ready for $NAME"
           }
           make_one wenzostore WenzoStore WenzoStore wenzostore-releases
-          printf '%s' "$GH_TOKEN" | gh secret set SOURCE_TOKEN --repo Abderazzak-Se/wenzostore-releases
+          printf '%s' "$GH_TOKEN" | gh secret set SOURCE_TOKEN --repo Abderazzak-Se/wenzostore-releases || fail "Token" "Cannot set SOURCE_TOKEN in wenzostore-releases"
           # this repo last: once its key is set, this job stops running
           make_one wenzofood WenzoFood WenzoFood wenzofood-releases
