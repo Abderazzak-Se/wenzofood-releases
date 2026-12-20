@@ -1,4 +1,4 @@
-# One time only: makes NEW signing keys for WenzoFood and WenzoStore (the old Codemagic key is lost).
+# One time only (run again 16:46 after the token got Secrets): makes NEW signing keys for WenzoFood and WenzoStore (the old Codemagic key is lost).
 # It runs by itself once SOURCE_TOKEN is in this repo's secrets and the keys are not there yet.
 # SOURCE_TOKEN must be a fine-grained GitHub token for the 4 repos WenzoFood, WenzoStore,
 # wenzofood-releases, wenzostore-releases with: Contents = Read and write, Secrets = Read and write.
