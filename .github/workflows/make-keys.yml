@@ -38,7 +38,8 @@ jobs:
         id: need
         run: |
           if [ "$HAS_TOKEN" != "true" ]; then echo "::warning::Add SOURCE_TOKEN in this repo's secrets first."; echo "go=false" >> "$GITHUB_OUTPUT"; exit 0; fi
-          if [ "$HAS_KEY" = "true" ]; then echo "Keys already made."; echo "go=false" >> "$GITHUB_OUTPUT"; exit 0; fi
+          # each app is skipped when its releases repo already has its key
+          if [ "$GITHUB_EVENT_NAME" = "schedule" ] && [ "$HAS_KEY" = "true" ] && [ "$(date -u +%M | cut -c1)" != "0" ]; then echo "Checked at the top of each hour only."; echo "go=false" >> "$GITHUB_OUTPUT"; exit 0; fi
           echo "go=true" >> "$GITHUB_OUTPUT"
 
       - uses: actions/setup-java@v4
