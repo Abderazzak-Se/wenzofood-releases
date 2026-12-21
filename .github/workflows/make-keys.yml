@@ -1,12 +1,12 @@
-# One time only (run again 16:46 after the token got Secrets): makes NEW signing keys for WenzoFood and WenzoStore (the old Codemagic key is lost).
+# One time only (Express + Manager added Dec 21): makes NEW signing keys for WenzoFood, WenzoStore, WenzoExpress and WenzoManager
+# (the old Codemagic key is lost).
 # It runs by itself once SOURCE_TOKEN is in this repo's secrets and the keys are not there yet.
-# SOURCE_TOKEN must be a fine-grained GitHub token for the 4 repos WenzoFood, WenzoStore,
-# wenzofood-releases, wenzostore-releases with: Contents = Read and write, Secrets = Read and write.
+# SOURCE_TOKEN must be a fine-grained GitHub token for the 8 repos (the 4 apps and their 4 -releases repos) with: Contents = Read and write, Secrets = Read and write.
 # For each app it:
 #   1) makes a key with a long random password (never printed),
 #   2) saves a backup copy (key file + password) in the app's PRIVATE repo, folder keys/,
 #   3) puts KEYSTORE_BASE64, KEYSTORE_PASSWORD and KEY_ALIAS in the app's releases repo secrets,
-#   and copies SOURCE_TOKEN to wenzostore-releases, so builds can start in both repos.
+#   and copies SOURCE_TOKEN to the other releases repos, so builds can start everywhere.
 
 name: Make signing keys (once)
 
@@ -86,7 +86,10 @@ jobs:
             rm -f "$KS" "$KS.b64" "$TXT"
             echo "::notice::Key ready for $NAME"
           }
-          make_one wenzostore WenzoStore WenzoStore wenzostore-releases
-          printf '%s' "$GH_TOKEN" | gh secret set SOURCE_TOKEN --repo Abderazzak-Se/wenzostore-releases || fail "Token" "Cannot set SOURCE_TOKEN in wenzostore-releases"
+          for A in store:WenzoStore express:WenzoExpress manager:WenzoManager; do
+            a=${A%%:*}; N=${A##*:}
+            make_one wenzo$a $N $N wenzo$a-releases
+            printf '%s' "$GH_TOKEN" | gh secret set SOURCE_TOKEN --repo Abderazzak-Se/wenzo$a-releases || fail "Token" "Cannot set SOURCE_TOKEN in wenzo$a-releases"
+          done
           # this repo last: once its key is set, this job stops running
           make_one wenzofood WenzoFood WenzoFood wenzofood-releases
