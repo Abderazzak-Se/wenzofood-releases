@@ -180,6 +180,9 @@ jobs:
           if ! echo "$RES" | jq -e 'type == "array"' > /dev/null; then echo "::error::Could not read the releases"; exit 1; fi
           LAST=$(echo "$RES" | jq --arg s "$SINCE" '[.[] | select((.published_at // "") >= $s) | .tag_name | (capture("(?<n>[0-9]+)$").n // "0") | tonumber] | max // 0')
           N=$((LAST + 1))
+          # tags left from the builds before the number restart (v15...v22) stay on GitHub: skip a number whose
+          # tag is already taken, or publishing fails at the very end ("a release with the same tag name already exists")
+          while gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v$N" > /dev/null 2>&1; do N=$((N + 1)); done
           echo "Version 1.0.$N"
           echo "n=$N" >> "$GITHUB_OUTPUT"
           # the signing key's fingerprint is kept in the label of each APK published from here
